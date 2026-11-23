@@ -1,3 +1,5 @@
 *.csv
 stockfish/
-chess_games 
+chess_games
+data/
+__pycache__/
