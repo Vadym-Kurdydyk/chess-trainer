@@ -3,7 +3,7 @@
 Usage:
     python explain.py <game id or URL>                    # prompts for the player's 3 worst moves
     python explain.py <game> --ply 23                     # one move
-    python explain.py <game> --ollama qwen3:4b            # send to a local Ollama model
+    python explain.py <game> --ollama                     # explain with local Qwen via Ollama
     python explain.py --dataset data/prompts.jsonl twizie # every mistake in every game -> JSONL
                                                           # (to label with a teacher model for fine-tuning)
 """
@@ -15,18 +15,29 @@ import requests
 
 import db
 from facts import base_time_of, move_facts, resolve_game
-from profile_player import load_or_build, opening_family, summary_text
+from profile_player import TAG_NAMES, load_or_build, opening_family, summary_text
+
+DEFAULT_MODEL = "qwen3.5:4b"   # fits fully in 8 GB of VRAM
 
 SYSTEM_PROMPT = """You are a friendly chess coach reviewing a student's own game.
 You are given verified facts from Stockfish and a board analyzer, plus a profile of the student.
 
 Rules:
 - Use ONLY the facts given. Never invent moves, variations, threats or evaluations.
-- Explain in plain language why the played move was bad (or good) and what the better idea was.
+- Material numbers are exact (pawn=1, knight/bishop=3, rook=5, queen=9). Never say a piece is
+  won or lost unless the facts give 3 or more points; 1 point is just a pawn.
+- If the facts say there was no direct tactic, explain it as a positional mistake: the better
+  move kept a better position. Do not make up threats.
+- Mention a recurring pattern ONLY if the facts list one under "Recurring pattern".
 - Mention concrete moves from the given lines in SAN when they help.
-- If the mistake matches one of the student's recurring patterns, point that out briefly.
-- Pitch it at the student's rating: simple concepts for beginners, no engine jargon.
+- Talk to the student as "you". Pitch it at their rating: simple ideas, no engine jargon,
+  no centipawn numbers.
 - 2-4 sentences. No headings, no lists."""
+
+TACTIC_TAGS = {"hung_material", "missed_tactic", "missed_fork", "missed_mate",
+               "allows_fork", "allows_pin", "allows_mate"}
+RECURRING_MIN_PCT = 10   # only call a pattern "recurring" above this share of errors
+PIECE_WORTH = {1: "a pawn", 2: "two pawns", 3: "a knight or bishop", 5: "a rook", 9: "a queen"}
 
 
 def game_context(game: dict) -> str:
@@ -37,11 +48,78 @@ def game_context(game: dict) -> str:
             f"Opening: {opening_family(game['opening'])}. Result: {game['result']}.")
 
 
-def build_prompt(game: dict, move_row: dict, profile_text: str) -> dict:
+def material_phrase(n: int, side: str) -> str:
+    if n == 0:
+        return "material ends up even"
+    worth = PIECE_WORTH.get(abs(n))
+    pts = f"{abs(n)} point{'s' if abs(n) != 1 else ''} of material" + (f" ({worth})" if worth else "")
+    return f"{side} {'wins' if n > 0 else 'loses'} {pts}"
+
+
+def facts_text(f: dict, profile: dict, student_color: str) -> str:
+    """Render move facts as short, unambiguous sentences for a small model."""
+    side = f["side"]
+    other = "white" if side == "black" else "black"
+    who = "the student" if side == student_color else "the opponent"
+
+    def owned(pieces: list[str], color: str) -> str:
+        return ", ".join(f"{color}'s {p}" for p in pieces)
+
+    out = [
+        f"Move {f['move']} was played by {side} ({who}). Engine verdict: {f['classification']}. "
+        f"Game phase: {f['phase']}.",
+        f"Before the move: {f['eval_before']}. After it: {f['eval_after']}. "
+        f"{side.capitalize()}'s winning chances went from {f['win_chance_before']:.0f}% "
+        f"to {f['win_chance_after']:.0f}%.",
+        f"What the move did: {f['played']}.",
+    ]
+    if f.get("opponent_best_reply"):
+        out.append(f"Opponent's best answer: {f['opponent_line'].split()[0]} "
+                   f"({f['opponent_best_reply']}). Likely continuation: {f['opponent_line']}. "
+                   + (f"That line ends with {side} checkmated." if f.get("opponent_line_mates") else
+                      f"Counting from before the move to the end of that line, "
+                      f"{material_phrase(f['material_after_opponent_line'], side)}."))
+    if f.get("left_hanging") and "hung_material" in f["tags"]:
+        out.append(f"After the move, {other} can take cheaply: {owned(f['left_hanging'], side)}.")
+    if "allows_fork" in f["tags"]:
+        out.append(f"{other.capitalize()}'s answer forks {owned(f['opponent_fork_targets'], side)}.")
+    if "allows_pin" in f["tags"]:
+        out.append(f"{other.capitalize()}'s answer pins {owned(f['pinned_after_reply'], side)} to the king.")
+    if "allows_mate" in f["tags"]:
+        out.append(f"The move allows a forced checkmate in {f['opponent_mates_in']}.")
+    if f.get("best_move"):
+        out.append(f"Better was {f['best_move']} ({f['best_move_does']}). Likely continuation: "
+                   f"{f['best_line']}. "
+                   + (f"That line ends with {side} delivering checkmate." if f.get("best_line_mates") else
+                      f"Over that line, {material_phrase(f['material_after_best_line'], side)}."))
+    if "missed_mate" in f["tags"]:
+        out.append(f"{f['best_move']} started a forced checkmate in {f['had_mate_in']}.")
+    if "missed_fork" in f["tags"]:
+        out.append(f"{f['best_move']} would fork {owned(f['best_move_fork_targets'], other)}.")
+    if not TACTIC_TAGS & set(f["tags"]):
+        out.append("No direct tactic (hanging piece, fork, pin, mate or winning combination) was "
+                   "found: this is a positional mistake, the better move keeps a better position.")
+    if f.get("clock_left_s") is not None:
+        out.append(f"Clock: {f['clock_left_s']:.0f}s left after the move, {f['time_spent_s']:.0f}s "
+                   f"spent on it" + (" (low on time)." if "time_pressure" in f["tags"] else "."))
+
+    shares = profile.get("mistake_patterns", {}).get("share_pct", {})
+    matches = [(TAG_NAMES[t], shares.get(TAG_NAMES[t])) for t in f["tags"] if t in TAG_NAMES]
+    matches = [(n, s) for n, s in matches if s and s >= RECURRING_MIN_PCT]
+    if side == student_color and matches:
+        for name, share in matches:
+            out.append(f"Recurring pattern: '{name}' - {share}% of the student's mistakes and "
+                       f"blunders are like this.")
+    else:
+        out.append("Recurring pattern: none.")
+    return "\n".join(out)
+
+
+def build_prompt(game: dict, move_row: dict, profile: dict) -> dict:
     facts = move_facts(move_row, base_time_of(game))
-    user = (f"STUDENT PROFILE\n{profile_text}\n\n"
+    user = (f"STUDENT PROFILE\n{summary_text(profile)}\n\n"
             f"GAME\n{game_context(game)}\n\n"
-            f"MOVE FACTS\n{json.dumps(facts, indent=1)}\n\n"
+            f"MOVE FACTS\n{facts_text(facts, profile, game['player_color'])}\n\n"
             f"Explain the move {facts['move']} to the student.")
     return {"id": f"{game['id']}:{move_row['ply']}", "system": SYSTEM_PROMPT, "user": user,
             "facts": facts}
@@ -53,7 +131,8 @@ def ask_ollama(model: str, prompt: dict, host: str = "http://localhost:11434") -
         "stream": False,
         "messages": [{"role": "system", "content": prompt["system"]},
                      {"role": "user", "content": prompt["user"]}],
-        "options": {"temperature": 0.3},
+        "think": False,            # facts are precomputed; reasoning mode only adds latency
+        "options": {"temperature": 0.3, "num_ctx": 4096},
     })
     r.raise_for_status()
     return r.json()["message"]["content"].strip()
@@ -73,7 +152,7 @@ def player_moves(conn, game_id: str, color: str, ply: int | None, top: int) -> l
 def export_dataset(conn, username: str, path: str, min_class: str) -> None:
     classes = {"inaccuracy": ("inaccuracy", "mistake", "blunder"),
                "mistake": ("mistake", "blunder"), "blunder": ("blunder",)}[min_class]
-    profile_text = summary_text(load_or_build(conn, username))
+    profile = load_or_build(conn, username)
     games = {g["id"]: dict(g) for g in conn.execute(
         "SELECT * FROM games WHERE username=? AND analyzed_depth IS NOT NULL", (username.lower(),))}
     n = 0
@@ -82,7 +161,7 @@ def export_dataset(conn, username: str, path: str, min_class: str) -> None:
                 f"SELECT m.* FROM moves m JOIN games g ON g.id=m.game_id WHERE g.username=? "
                 f"AND m.color=g.player_color AND m.classification IN ({','.join('?' * len(classes))}) "
                 f"ORDER BY g.end_time, m.ply", (username.lower(), *classes)):
-            p = build_prompt(games[m["game_id"]], dict(m), profile_text)
+            p = build_prompt(games[m["game_id"]], dict(m), profile)
             f.write(json.dumps({"id": p["id"], "system": p["system"], "user": p["user"]}) + "\n")
             n += 1
     print(f"wrote {n} prompts to {path}")
@@ -90,10 +169,11 @@ def export_dataset(conn, username: str, path: str, min_class: str) -> None:
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("game", nargs="?", help="game id or chess.com URL")
+    ap.add_argument("game", nargs="?", help="game id or game URL")
     ap.add_argument("--ply", type=int)
     ap.add_argument("--top", type=int, default=3, help="how many of the worst moves to explain")
-    ap.add_argument("--ollama", metavar="MODEL", help="send prompts to this local Ollama model")
+    ap.add_argument("--ollama", metavar="MODEL", nargs="?", const=DEFAULT_MODEL,
+                    help=f"explain with a local Ollama model (default {DEFAULT_MODEL})")
     ap.add_argument("--dataset", nargs=2, metavar=("OUT.jsonl", "USERNAME"),
                     help="export prompts for all of a player's errors")
     ap.add_argument("--min-class", default="mistake", choices=("inaccuracy", "mistake", "blunder"))
@@ -110,9 +190,9 @@ def main():
     game = resolve_game(conn, args.game)
     if game["analyzed_depth"] is None:
         raise SystemExit("game not analyzed yet; run analyze_games.py first")
-    profile_text = summary_text(load_or_build(conn, game["username"]))
+    profile = load_or_build(conn, game["username"])
     for m in player_moves(conn, game["id"], game["player_color"], args.ply, args.top):
-        prompt = build_prompt(game, m, profile_text)
+        prompt = build_prompt(game, m, profile)
         print("=" * 80)
         if args.ollama:
             print(f"{prompt['facts']['move']} ({m['classification']})\n")

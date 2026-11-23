@@ -1,6 +1,6 @@
 # chess-trainer
 
-Pulls a player's chess.com games into a local database and runs Stockfish over every move.
+Pulls a player's online games into a local database and runs Stockfish over every move.
 
 ## Setup
 
@@ -56,10 +56,21 @@ time), most common error patterns, castling habits and recent form. Rebuild it a
 
 ```
 python explain.py <game>                         # prompts for the player's 3 worst moves
-python explain.py <game> --ollama qwen3:4b       # explain them with a local Ollama model
+python explain.py <game> --ollama                # explain them with local Qwen (qwen3.5:4b)
 python explain.py --dataset data/prompts.jsonl <username>   # all mistakes -> JSONL
 ```
 
 Each prompt contains the coaching rules, the profile summary, the game context and the move
-facts. The JSONL export is the starting point for a fine-tuning set: label it with a strong
+facts written out as plain sentences (whose pieces, exact material, whether a line mates), which
+keeps a small model from misreading raw numbers. The JSONL export is the starting point for a fine-tuning set: label it with a strong
 teacher model, review a sample, then QLoRA-tune Qwen on the pairs.
+
+### Local model setup
+
+```
+winget install Ollama.Ollama
+ollama pull qwen3.5:4b
+```
+
+`qwen3.5:4b` (3.3 GB) runs fully on an 8 GB GPU at ~3 s per explanation. Thinking mode is turned
+off in the request since all the chess work is precomputed.

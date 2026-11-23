@@ -23,6 +23,15 @@ LOSS_REASONS = {"checkmated": "checkmated", "resigned": "resigned", "timeout": "
                 "abandoned": "abandoned"}
 DRAW_RESULTS = {"agreed", "repetition", "stalemate", "insufficient", "50move", "timevsinsufficient"}
 ERRORS = ("inaccuracy", "mistake", "blunder")
+TAG_NAMES = {   # facts.py tag -> how it reads in the profile
+    "hung_material": "left material hanging",
+    "missed_tactic": "missed a winning tactic",
+    "missed_fork": "missed a fork",
+    "missed_mate": "missed a mate",
+    "allows_fork": "walked into a fork",
+    "allows_pin": "walked into a pin",
+    "allows_mate": "allowed a forced mate",
+}
 
 
 def opening_family(name: str | None) -> str:
@@ -161,18 +170,9 @@ def build_profile(conn, username: str, recent: int = 20) -> dict:
         "normal": move_stats(calm),
         "games_lost_on_time_pct": pct(endings.get("lost on time", 0), len(games)),
     }
-    tag_names = {
-        "hung_material": "left material hanging",
-        "missed_tactic": "missed a winning tactic",
-        "missed_fork": "missed a fork",
-        "missed_mate": "missed a mate",
-        "allows_fork": "walked into a fork",
-        "allows_pin": "walked into a pin",
-        "allows_mate": "allowed a forced mate",
-    }
     profile["mistake_patterns"] = {
         "mistakes_and_blunders": errors_total,
-        "share_pct": {tag_names.get(t, t): pct(n, errors_total) for t, n in error_tags.most_common()},
+        "share_pct": {TAG_NAMES.get(t, t): pct(n, errors_total) for t, n in error_tags.most_common()},
         "note": "a move can have several patterns; the rest are positional/strategic errors",
     }
     profile["habits"] = {

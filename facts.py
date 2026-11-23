@@ -4,7 +4,7 @@ The LLM never has to calculate: everything here is derived from the engine's lin
 and python-chess board state, so explanations built on it can't invent tactics.
 
 Usage:
-    python facts.py <game_id or chess.com URL>           # facts for that game's mistakes
+    python facts.py <game_id or game URL>           # facts for that game's mistakes
     python facts.py <game_id> --ply 27                   # one move
 """
 
@@ -184,6 +184,7 @@ def move_facts(m: dict, base_time: float | None = None) -> dict:
         facts["opponent_best_reply"] = describe_move(after, reply_move)
         facts["opponent_line"] = " ".join(reply["moves"])
         facts["material_after_opponent_line"] = reply["material_change"]
+        facts["opponent_line_mates"] = reply.get("mate", False)
         b = after.copy()
         b.push(reply_move)
         if f := forks(b, reply_move.to_square):
@@ -210,6 +211,7 @@ def move_facts(m: dict, base_time: float | None = None) -> dict:
         bl = line_outcome(before, m["best_pv"], mover, PV_PLIES + 1)
         facts["best_line"] = " ".join(bl["moves"])
         facts["material_after_best_line"] = bl["material_change"]
+        facts["best_line_mates"] = bl.get("mate", False)
         # material the played move gives up compared to the best line
         lost = bl["material_change"] - reply["material_change"]
         if lost >= 2:
@@ -281,7 +283,7 @@ def base_time_of(game: dict) -> float | None:
 
 def main():
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument("game", help="game id, chess.com URL, or numeric game number")
+    p.add_argument("game", help="game id, game URL, or numeric game number")
     p.add_argument("--ply", type=int)
     p.add_argument("--all", action="store_true", help="every move, not only mistakes")
     p.add_argument("--db", default=db.DEFAULT_DB)
