@@ -9,14 +9,14 @@ DEFAULT_DB = ROOT / "data" / "chess.db"
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS archives (
     username    TEXT NOT NULL,
-    url         TEXT NOT NULL,          -- monthly archive URL from chess.com
+    url         TEXT NOT NULL,          -- monthly archive URL from the games API
     fetched_at  INTEGER NOT NULL,       -- unix time of last fetch
     complete    INTEGER NOT NULL,       -- 1 = month is over, never refetch
     PRIMARY KEY (username, url)
 );
 
 CREATE TABLE IF NOT EXISTS games (
-    id            TEXT PRIMARY KEY,     -- chess.com uuid
+    id            TEXT PRIMARY KEY,     -- game uuid from the site
     username      TEXT NOT NULL,        -- the player we fetched for (lowercase)
     url           TEXT,
     player_color  TEXT,                 -- 'white' / 'black' from username's view
@@ -35,7 +35,7 @@ CREATE TABLE IF NOT EXISTS games (
     opening       TEXT,                 -- from ECOUrl slug
     start_time    INTEGER,
     end_time      INTEGER,
-    white_accuracy REAL,                -- chess.com's, when available
+    white_accuracy REAL,                -- the site's own, when available
     black_accuracy REAL,
     pgn           TEXT,
     analyzed_depth INTEGER              -- NULL until analyze_games.py processes it

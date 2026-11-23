@@ -60,7 +60,7 @@ def parse_time_control(tc: str | None) -> tuple[float | None, float]:
     base, _, inc = tc.partition("+")
     try:
         return float(base), float(inc or 0)
-    except ValueError:  # chess.com sometimes reports '?' or '-'
+    except ValueError:  # the site sometimes reports '?' or '-'
         return None, 0.0
 
 

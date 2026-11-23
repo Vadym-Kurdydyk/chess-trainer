@@ -1,4 +1,4 @@
-"""Download every game of a chess.com player into the local SQLite database.
+"""Download every game of a player into the local SQLite database.
 
 Usage:
     python fetch_games.py twizie
