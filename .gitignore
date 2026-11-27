@@ -4,3 +4,5 @@ chess_games
 data/
 __pycache__/
 .venv-train/
+web/target/
+.claude/launch.json

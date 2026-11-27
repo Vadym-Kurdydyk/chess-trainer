@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Game · Chess Trainer</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+    <a href="index.html">← All games</a>
+    <h1 id="title">Loading…</h1>
+    <span class="muted" id="subtitle"></span>
+</header>
+<main>
+    <div class="game-layout">
+        <div>
+            <!-- 64 squares are created by game.js -->
+            <div class="board" id="board"></div>
+            <div class="legend">
+                Position before the move.
+                <span style="background: rgba(200,64,47,.85)"></span>move played
+                <span style="background: rgba(46,125,79,.9)"></span>engine's best move
+            </div>
+        </div>
+
+        <div class="panel">
+            <div class="details" id="details"></div>
+            <div class="muted" style="margin-top: 12px; font-size: 13px;">
+                Click a move, or use the ← → arrow keys.
+            </div>
+            <div class="moves" id="moves"></div>
+        </div>
+    </div>
+</main>
+<script src="game.js"></script>
+</body>
+</html>

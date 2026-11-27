@@ -109,3 +109,18 @@ python -m finetune.evaluate qwen3.5:4b chess-coach                # 6. base vs f
 
 Training setup: `python -m venv --system-site-packages .venv-train` (reuses the CUDA PyTorch
 install), then `.venv-train/Scripts/pip install -r requirements-train.txt`.
+
+## 7. Web UI (Java / Spring Boot, `web/`)
+
+A small local website to browse analysed games: the list with results and accuracy, and per
+game a board, the engine verdict for every move and the coach's explanation.
+
+```
+python explain.py --recent 20 <username> --ollama --store   # write explanations to the DB
+cd web
+.\mvnw.cmd spring-boot:run                                    # http://localhost:8080
+```
+
+Needs Java 17+ (Temurin 21). Spring Boot 3.5 reads `data/chess.db` with JdbcTemplate and serves
+`/api/stats`, `/api/games`, `/api/games/{id}` to two plain HTML/JS pages. See `web/LEARN.md`
+for a 3-day walkthrough of the code.

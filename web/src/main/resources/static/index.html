@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Chess Trainer</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+    <h1>Chess Trainer</h1>
+    <span class="muted" id="subtitle">Loading…</span>
+</header>
+<main>
+    <!-- Filled in by games.js from GET /api/stats -->
+    <div class="stats" id="stats"></div>
+
+    <div class="panel">
+        <table>
+            <thead>
+            <tr>
+                <th>Date</th><th>Colour</th><th>Opponent</th><th>Result</th>
+                <th>Opening</th><th>Accuracy</th><th>Blunders</th>
+            </tr>
+            </thead>
+            <!-- Filled in by games.js from GET /api/games -->
+            <tbody id="games"></tbody>
+        </table>
+    </div>
+</main>
+<script src="games.js"></script>
+</body>
+</html>
