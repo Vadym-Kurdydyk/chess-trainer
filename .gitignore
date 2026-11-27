@@ -3,3 +3,4 @@ stockfish/
 chess_games
 data/
 __pycache__/
+.venv-train/

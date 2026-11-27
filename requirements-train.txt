@@ -1,0 +1,9 @@
+# Fine-tuning extras (install into a venv that already has CUDA PyTorch, e.g.
+#   python -m venv --system-site-packages .venv-train)
+transformers>=5
+peft
+trl
+bitsandbytes
+datasets
+accelerate
+anthropic

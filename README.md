@@ -74,3 +74,36 @@ ollama pull qwen3.5:4b
 
 `qwen3.5:4b` (3.3 GB) runs fully on an 8 GB GPU at ~3 s per explanation. Thinking mode is turned
 off in the request since all the chess work is precomputed.
+
+## 6. Fine-tuning pipeline (`finetune/`)
+
+Teaches Qwen to explain moves in the coach's style without inventing chess facts.
+
+```
+python explain.py --dataset data/prompts.jsonl <username>          # 1. prompts + facts
+python -m finetune.label data/prompts.jsonl --teacher claude      # 2. teacher answers
+python -m finetune.build_dataset data/labels/claude.jsonl         # 3. checked train/val split
+.venv-train/Scripts/python -m finetune.train                      # 4. QLoRA on Qwen3.5-4B
+.venv-train/Scripts/python -m finetune.export                     # 5. merge -> ollama "chess-coach"
+python -m finetune.evaluate qwen3.5:4b chess-coach                # 6. base vs fine-tuned
+```
+
+- **`check.py`** – rule-based fact check of an explanation against its facts: unknown moves,
+  wrong move numbers, "wins a piece" without the material, made-up mates / time trouble /
+  recurring patterns, raw eval numbers, length. Filters teacher labels and scores models.
+- **`label.py`** – teacher answers. `--teacher claude` uses the Anthropic API (set
+  `ANTHROPIC_API_KEY`); `--teacher ollama:<model>` uses a local model (free, much weaker).
+  Resumable; each label is stored with its fact-check result.
+- **`build_dataset.py`** – keeps only labels that pass the check, splits train/val by game.
+- **`train.py`** – 4-bit QLoRA (rank 16) on the text layers of Qwen3.5-4B, loss on the answer
+  only. Fits in 8 GB of VRAM.
+- **`export.py`** – merges the adapter on the CPU, converts it to a q8_0 GGUF with llama.cpp's
+  converter and imports it into Ollama as `chess-coach`, usable with
+  `python explain.py <game> --ollama chess-coach`. (On Windows, Ollama can't import
+  safetensors without its MLX runtime, hence the GGUF step.) One-time converter setup:
+  `git clone --depth 1 https://github.com/ggml-org/llama.cpp data/tools/llama.cpp` and
+  `.venv-train/Scripts/pip install ./data/tools/llama.cpp/gguf-py`.
+- **`evaluate.py`** – fact-check pass rate of each model on held-out games.
+
+Training setup: `python -m venv --system-site-packages .venv-train` (reuses the CUDA PyTorch
+install), then `.venv-train/Scripts/pip install -r requirements-train.txt`.

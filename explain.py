@@ -162,7 +162,8 @@ def export_dataset(conn, username: str, path: str, min_class: str) -> None:
                 f"AND m.color=g.player_color AND m.classification IN ({','.join('?' * len(classes))}) "
                 f"ORDER BY g.end_time, m.ply", (username.lower(), *classes)):
             p = build_prompt(games[m["game_id"]], dict(m), profile)
-            f.write(json.dumps({"id": p["id"], "system": p["system"], "user": p["user"]}) + "\n")
+            f.write(json.dumps({"id": p["id"], "game_id": m["game_id"], "system": p["system"],
+                                "user": p["user"], "facts": p["facts"]}) + "\n")
             n += 1
     print(f"wrote {n} prompts to {path}")
 
