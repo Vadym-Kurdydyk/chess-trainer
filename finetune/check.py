@@ -23,6 +23,8 @@ TIME_WORDS = re.compile(r"\b(low on time|time pressure|time trouble|short on tim
 PATTERN_WORDS = re.compile(r"\b(recurring|pattern|habit|you often|you tend|you usually|again|"
                            r"common (?:mistake|error|issue)|keeps? happening|as usual|typical (?:for you|of your))\b",
                            re.I)
+SELF_CORRECTION = re.compile(r"\b(wait|or rather|i mean|correction|let me rephrase|"
+                             r"since you are (?:white|black) here)\b", re.I)
 EVAL_NUMBER = re.compile(r"[+-]\d+\.\d\d\b|\bcentipawn", re.I)
 
 
@@ -92,9 +94,11 @@ def check(response: str, user_prompt: str, facts: dict) -> list[str]:
     if "Recurring pattern: none." in user_prompt and PATTERN_WORDS.search(text):
         problems.append("pattern_without_match")
 
-    # 7. style: no raw engine numbers, 1-5 sentences
+    # 7. style: no raw engine numbers, no rambling, 1-5 sentences
     if EVAL_NUMBER.search(text):
         problems.append("raw_eval_number")
+    if "(" in text or SELF_CORRECTION.search(text) or len(text.split()) > 100:
+        problems.append("rambling")
     sentences = [s for s in re.split(r"(?<=[.!?])\s+", text) if s.strip()]
     if not 1 <= len(sentences) <= 5:
         problems.append(f"length:{len(sentences)}_sentences")

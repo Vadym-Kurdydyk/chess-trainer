@@ -3,22 +3,26 @@
 Usage (from the project root):
     python explain.py --dataset data/prompts.jsonl twizie       # 1. export prompts
     python -m finetune.label data/prompts.jsonl --teacher claude   # 2a. Claude (needs ANTHROPIC_API_KEY)
-    python -m finetune.label data/prompts.jsonl --teacher ollama:qwen3.5:9b  # 2b. free, local, weaker
+    python -m finetune.label data/prompts.jsonl --teacher ollama:qwen3.5:9b --samples 3  # 2b. free
 
 Writes data/labels/<teacher>.jsonl: one line per prompt with the response and the fact-check
-result. Rerunning skips prompts that are already labelled, so it can be stopped any time.
+result. With --samples N, an answer that fails the fact check is regenerated (local models at
+a higher temperature) up to N times and the first passing one is kept. Rerunning skips
+prompts that are already labelled, so it can be stopped any time.
 """
 
 import argparse
 import json
 import re
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 from finetune.check import check
 
 CLAUDE_MODEL = "claude-opus-5-5"
+RETRY_TEMPERATURES = (0.3, 0.6, 0.8)   # local teacher: attempt 1, 2, 3+
 
 # Appended to the coaching system prompt for the teacher only: the student model learns the
 # behaviour from the examples, it never sees this text.
@@ -37,7 +41,8 @@ def claude_backend():
 
     client = anthropic.Anthropic()  # ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN / `ant auth login`
 
-    def ask(system: str, user: str) -> str:
+    def ask(system: str, user: str, attempt: int = 0) -> str:
+        # Sampling parameters aren't accepted on this model; retries differ on their own.
         resp = client.beta.messages.create(
             model=CLAUDE_MODEL,
             max_tokens=16000,
@@ -57,16 +62,29 @@ def claude_backend():
 def ollama_backend(model: str):
     import requests
 
-    def ask(system: str, user: str) -> str:
+    def ask(system: str, user: str, attempt: int = 0) -> str:
+        temp = RETRY_TEMPERATURES[min(attempt, len(RETRY_TEMPERATURES) - 1)]
         r = requests.post("http://localhost:11434/api/chat", timeout=600, json={
             "model": model, "stream": False, "think": False,
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
-            "options": {"temperature": 0.3, "num_ctx": 4096},
+            "options": {"temperature": temp, "num_ctx": 4096},
         })
         r.raise_for_status()
         return r.json()["message"]["content"].strip()
 
     return ask
+
+
+def label_one(ask, p: dict, samples: int) -> tuple[str, list[str], int]:
+    """Ask the teacher up to `samples` times; return the first answer that passes the check
+    (or the last one, with its problems, if none does)."""
+    system = p["system"] + "\n" + TEACHER_NOTES
+    for attempt in range(samples):
+        response = ask(system, p["user"], attempt)
+        problems = check(response, p["user"], p["facts"])
+        if not problems:
+            break
+    return response, problems, attempt + 1
 
 
 def main():
@@ -76,6 +94,8 @@ def main():
     ap.add_argument("--out", help="default: data/labels/<teacher>.jsonl")
     ap.add_argument("--limit", type=int, help="label at most this many new prompts")
     ap.add_argument("--workers", type=int, default=4)
+    ap.add_argument("--samples", type=int, default=1,
+                    help="regenerate answers that fail the fact check, up to this many tries")
     args = ap.parse_args()
 
     if args.teacher == "claude":
@@ -97,25 +117,29 @@ def main():
     print(f"{len(done)} already labelled, {len(todo)} to go with {args.teacher}")
 
     lock = threading.Lock()
-    passed = failed = 0
+    passed = failed = calls = 0
+    start = time.time()
     with out.open("a", encoding="utf-8") as f, ThreadPoolExecutor(args.workers) as pool:
-        futs = {pool.submit(ask, p["system"] + "\n" + TEACHER_NOTES, p["user"]): p for p in todo}
+        futs = {pool.submit(label_one, ask, p, args.samples): p for p in todo}
         for i, fut in enumerate(as_completed(futs), 1):
             p = futs[fut]
             try:
-                response = fut.result()
+                response, problems, attempts = fut.result()
             except Exception as e:  # keep going; failed prompts are retried on the next run
                 print(f"  {p['id']}: {e!r}")
                 continue
-            problems = check(response, p["user"], p["facts"])
             passed += not problems
             failed += bool(problems)
+            calls += attempts
             with lock:
                 f.write(json.dumps({**p, "response": response, "teacher": args.teacher,
-                                    "problems": problems}) + "\n")
+                                    "attempts": attempts, "problems": problems}) + "\n")
                 f.flush()
-            if i % 25 == 0 or i == len(todo):
-                print(f"  [{i}/{len(todo)}] {passed} pass fact-check, {failed} flagged")
+            if i % 10 == 0 or i == len(todo):
+                per = (time.time() - start) / i
+                print(f"  [{i}/{len(todo)}] {passed} pass, {failed} flagged, "
+                      f"{calls / i:.2f} tries each, {per:.1f}s per prompt, "
+                      f"~{per * (len(todo) - i) / 60:.0f} min left", flush=True)
     print(f"labels in {out}")
 
 

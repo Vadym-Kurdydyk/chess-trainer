@@ -82,6 +82,7 @@ Teaches Qwen to explain moves in the coach's style without inventing chess facts
 ```
 python explain.py --dataset data/prompts.jsonl <username>          # 1. prompts + facts
 python -m finetune.label data/prompts.jsonl --teacher claude      # 2. teacher answers
+#    free: --teacher ollama:qwen3.5:9b --samples 3   (~6 s per prompt on 8 GB)
 python -m finetune.build_dataset data/labels/claude.jsonl         # 3. checked train/val split
 .venv-train/Scripts/python -m finetune.train                      # 4. QLoRA on Qwen3.5-4B
 .venv-train/Scripts/python -m finetune.export                     # 5. merge -> ollama "chess-coach"
@@ -90,9 +91,10 @@ python -m finetune.evaluate qwen3.5:4b chess-coach                # 6. base vs f
 
 - **`check.py`** – rule-based fact check of an explanation against its facts: unknown moves,
   wrong move numbers, "wins a piece" without the material, made-up mates / time trouble /
-  recurring patterns, raw eval numbers, length. Filters teacher labels and scores models.
+  recurring patterns, raw eval numbers, rambling (brackets, self-corrections, >100 words), length. Filters teacher labels and scores models.
 - **`label.py`** – teacher answers. `--teacher claude` uses the Anthropic API (set
-  `ANTHROPIC_API_KEY`); `--teacher ollama:<model>` uses a local model (free, much weaker).
+  `ANTHROPIC_API_KEY`); `--teacher ollama:<model>` uses a local model for free; `qwen3.5:9b` fits 8 GB fully on the GPU.
+  `--samples 3` regenerates answers that fail the fact check (up to 3 tries).
   Resumable; each label is stored with its fact-check result.
 - **`build_dataset.py`** – keeps only labels that pass the check, splits train/val by game.
 - **`train.py`** – 4-bit QLoRA (rank 16) on the text layers of Qwen3.5-4B, loss on the answer
