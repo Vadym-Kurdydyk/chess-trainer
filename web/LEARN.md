@@ -29,6 +29,12 @@ java -jar target\chess-trainer-web-0.1.0.jar
 `mvnw` is the *Maven Wrapper*: it downloads the right Maven version on first use, so nobody
 needs Maven installed. You need Java 17+ (Temurin 21 is installed).
 
+Troubleshooting: `UnsupportedClassVersionError ... only recognizes class file versions up to
+52.0` means the terminal is using the old Java 8 (52 = Java 8, 61 = Java 17, 65 = Java 21).
+Open a new terminal (or restart the app it runs in) so it picks up the new PATH, or set it for
+the current one: `$env:JAVA_HOME = 'C:\Program Files\Eclipse Adoptium\jdk-21.0.13.10002-hotspot'`.
+The page at http://localhost:8080 only works while `spring-boot:run` is running.
+
 ---
 
 ## Day 1 – How a Spring Boot app starts and is configured
