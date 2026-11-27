@@ -69,6 +69,15 @@ CREATE TABLE IF NOT EXISTS moves (
     depth          INTEGER,
     PRIMARY KEY (game_id, ply)
 );
+
+CREATE TABLE IF NOT EXISTS explanations (
+    game_id     TEXT NOT NULL REFERENCES games(id),
+    ply         INTEGER NOT NULL,
+    model       TEXT NOT NULL,              -- Ollama model that wrote it
+    text        TEXT NOT NULL,
+    created_at  INTEGER NOT NULL,
+    PRIMARY KEY (game_id, ply, model)
+);
 """
 
 

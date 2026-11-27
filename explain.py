@@ -3,13 +3,16 @@
 Usage:
     python explain.py <game id or URL>                    # prompts for the player's 3 worst moves
     python explain.py <game> --ply 23                     # one move
-    python explain.py <game> --ollama                     # explain with local Qwen via Ollama
+    python explain.py <game> --ollama                     # explain with the local model via Ollama
+    python explain.py <game> --ollama --store             # ...and save to the explanations table
+    python explain.py --recent 20 twizie --ollama --store # worst moves of the 20 latest games (web UI)
     python explain.py --dataset data/prompts.jsonl twizie # every mistake in every game -> JSONL
                                                           # (to label with a teacher model for fine-tuning)
 """
 
 import argparse
 import json
+import time
 
 import requests
 
@@ -17,7 +20,7 @@ import db
 from facts import base_time_of, move_facts, resolve_game
 from profile_player import TAG_NAMES, load_or_build, opening_family, summary_text
 
-DEFAULT_MODEL = "qwen3.5:4b"   # fits fully in 8 GB of VRAM
+DEFAULT_MODEL = "chess-coach"  # fine-tuned qwen3.5:4b (finetune/); use --ollama qwen3.5:4b without it
 
 SYSTEM_PROMPT = """You are a friendly chess coach reviewing a student's own game.
 You are given verified facts from Stockfish and a board analyzer, plus a profile of the student.
@@ -178,6 +181,10 @@ def main():
     ap.add_argument("--dataset", nargs=2, metavar=("OUT.jsonl", "USERNAME"),
                     help="export prompts for all of a player's errors")
     ap.add_argument("--min-class", default="mistake", choices=("inaccuracy", "mistake", "blunder"))
+    ap.add_argument("--recent", nargs=2, metavar=("N", "USERNAME"),
+                    help="explain the worst moves of the player's N most recent games")
+    ap.add_argument("--store", action="store_true",
+                    help="save explanations to the database (shown by the web UI)")
     ap.add_argument("--db", default=db.DEFAULT_DB)
     args = ap.parse_args()
 
@@ -185,21 +192,34 @@ def main():
     if args.dataset:
         export_dataset(conn, args.dataset[1], args.dataset[0], args.min_class)
         return
-    if not args.game:
-        ap.error("give a game id/URL, or use --dataset")
+    if args.store and not args.ollama:
+        ap.error("--store needs --ollama")
+    if args.recent:
+        n, user = int(args.recent[0]), args.recent[1].lower()
+        games = [dict(g) for g in conn.execute(
+            "SELECT * FROM games WHERE username=? AND analyzed_depth IS NOT NULL "
+            "ORDER BY end_time DESC LIMIT ?", (user, n))]
+    elif args.game:
+        games = [resolve_game(conn, args.game)]
+    else:
+        ap.error("give a game id/URL, or use --recent or --dataset")
 
-    game = resolve_game(conn, args.game)
-    if game["analyzed_depth"] is None:
-        raise SystemExit("game not analyzed yet; run analyze_games.py first")
-    profile = load_or_build(conn, game["username"])
-    for m in player_moves(conn, game["id"], game["player_color"], args.ply, args.top):
-        prompt = build_prompt(game, m, profile)
-        print("=" * 80)
-        if args.ollama:
-            print(f"{prompt['facts']['move']} ({m['classification']})\n")
-            print(ask_ollama(args.ollama, prompt))
-        else:
-            print(f"[system]\n{prompt['system']}\n\n[user]\n{prompt['user']}")
+    for game in games:
+        if game["analyzed_depth"] is None:
+            raise SystemExit("game not analyzed yet; run analyze_games.py first")
+        profile = load_or_build(conn, game["username"])
+        for m in player_moves(conn, game["id"], game["player_color"], args.ply, args.top):
+            prompt = build_prompt(game, m, profile)
+            print("=" * 80)
+            if args.ollama:
+                text = ask_ollama(args.ollama, prompt)
+                print(f"{prompt['facts']['move']} ({m['classification']})\n\n{text}")
+                if args.store:
+                    conn.execute("INSERT OR REPLACE INTO explanations VALUES (?, ?, ?, ?, ?)",
+                                 (game["id"], m["ply"], args.ollama, text, int(time.time())))
+                    conn.commit()
+            else:
+                print(f"[system]\n{prompt['system']}\n\n[user]\n{prompt['user']}")
 
 
 if __name__ == "__main__":
